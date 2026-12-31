@@ -31,6 +31,11 @@ table{border-collapse:collapse;width:100%;font-size:.95rem}
 td,th{text-align:left;padding:10px;border-bottom:1px solid #2b3040;vertical-align:top}
 footer{margin-top:48px}
 </style>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="NodeWatch">
+<meta name="mobile-web-app-capable" content="yes">
+<script>if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));</script>
 </head>
 <body>
 <main>
@@ -86,6 +91,9 @@ nodewatch --menubar    # output for Mac menu bar apps</code></pre>
 <p>To remove a user installation, delete <code>~/.local/bin/nodewatch</code>.</p>
 
 <h2>Frequently asked questions</h2>
+<h3>Can I save this page to my home screen?</h3>
+<p>Yes. In Chrome or Edge, use the install option in the address bar or browser menu. On iPhone or iPad, open this page in Safari, tap Share, then tap Add to Home Screen. The saved page opens without an internet connection, but live Bitcoin data needs a connection.</p>
+
 <h3>Do I need to run a Bitcoin node?</h3>
 <p>No. Without a local node, NodeWatch uses public data from mempool.space.</p>
 <h3>How does NodeWatch find my node?</h3>
