@@ -18,7 +18,7 @@ The original CLI snapshot is still there (`nodewatch`, `--watch`, `--json`, `--m
 | Panel | Fields |
 | --- | --- |
 | Bitcoin | Sync %, block height vs network tip, peers, verification progress, ETA while catching up, disk used, mempool size. Falls back to mempool.space if the local node is down. |
-| Ethereum | Latest block, execution sync, consensus slot/status, gas / base fee. Prefers Helios on `127.0.0.1:8545`. |
+| Ethereum | Latest block, execution sync, consensus slot/status, gas / base fee, and which source is used (Helios, local mainnet RPC, or PublicNode). Helios listens on `127.0.0.1:8546` so it does not collide with Anvil/Hardhat on 8545. A local RPC is trusted only when `chainId` is 1 and the client is not anvil/hardhat/ganache. |
 | Internet | Up/down, interface, public IP, ISP name, city, latency and jitter to a few hosts, download/upload from a small Cloudflare speed test every few hours. |
 | Starlink | Shown only when the dish gRPC port is reachable: PoP ping, drop rate, throughput, obstruction, uptime, software. |
 | Hotspot | Battery, charging, operator / network type, signal, tethering on/off, data counters if `dumpsys netstats` exposes them. |
@@ -60,12 +60,12 @@ Until this branch is merged, run `./install.sh` from the clone instead of the `c
    curl -fsSL https://raw.githubusercontent.com/a16z/helios/master/heliosup/install | bash
    heliosup
    ```
-   If `~/.helios/bin/helios` exists, the dashboard starts it with the free PublicNode execution RPC. Helios needs almost no disk. Without Helios, Ethereum uses PublicNode read-only.
+   If `~/.helios/bin/helios` exists, the dashboard starts it on port **8546** with the free PublicNode execution RPC. Port 8545 is left alone for Anvil/Hardhat. A local RPC is used only when it is Ethereum mainnet (`chainId` 1). Otherwise the panel falls back to PublicNode and says so. Helios needs almost no disk.
 4. **Starlink:** dish stats need the Mac to reach `192.168.100.1`. On Google Fiber the Starlink panel stays **not connected**, which is expected.
 5. **GitHub:** public data works with no token. For private repos or a higher rate limit, `gh auth login` as `m-fin`. NodeWatch does not create tokens.
 6. Allow incoming connections on port 8787 if the macOS firewall asks. The dashboard has no login; keep it on your LAN.
 
-Config lives in `~/.config/nodewatch/config.json`. Useful keys: `port`, `hotspot.serial`, `internet.speedtest_interval_hours` (default 3), `github.user`.
+Config lives in `~/.config/nodewatch/config.json`. Useful keys: `port`, `hotspot.serial`, `internet.speedtest_interval_hours` (default 3), `github.user`, `ethereum.helios_port` (default 8546), `ethereum.helios_rpc`. Re-running `./install.sh` moves an old `helios_rpc` of `http://127.0.0.1:8545` to 8546.
 
 Logs: `~/.config/nodewatch/nodewatch.log` and `nodewatch.err`.
 

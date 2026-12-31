@@ -5,12 +5,16 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 from nw.status import not_connected, ok
 from nw.util import UA, http_json, which
 
 _HELIOS_PROC = None
 _HELIOS_TRIED = 0
+
+DEFAULT_HELIOS_PORT = 8546
+DEV_CLIENT_MARKERS = ("anvil", "hardhat", "ganache", "foundry")
 
 
 def wei_to_gwei(value):
@@ -69,27 +73,64 @@ def find_helios(cfg):
     return None
 
 
-def helios_alive(url):
+def is_dev_client(version):
+    text = str(version or "").lower()
+    return any(marker in text for marker in DEV_CLIENT_MARKERS)
+
+
+def helios_port(cfg):
+    cfg = cfg or {}
+    if cfg.get("helios_port") not in (None, ""):
+        return int(cfg["helios_port"])
+    parsed = urlparse(cfg.get("helios_rpc") or "")
+    # 8545 is the common Anvil/Hardhat port; keep Helios off it unless asked.
+    if parsed.port and parsed.port != 8545:
+        return int(parsed.port)
+    return DEFAULT_HELIOS_PORT
+
+
+def helios_url(cfg):
+    cfg = cfg or {}
+    if cfg.get("helios_rpc"):
+        return cfg["helios_rpc"]
+    return "http://127.0.0.1:%s" % helios_port(cfg)
+
+
+def dedicated_helios_url(cfg):
+    return "http://127.0.0.1:%s" % helios_port(cfg)
+
+
+def client_version(url):
     try:
-        version = eth_rpc(url, "web3_clientVersion", timeout=2)
-        return True, version
+        return eth_rpc(url, "web3_clientVersion", timeout=2)
     except Exception:
-        try:
-            eth_rpc(url, "eth_blockNumber", timeout=2)
-            return True, "local RPC"
-        except Exception:
-            return False, None
+        return None
+
+
+def trusted_mainnet_rpc(url):
+    """Trust a local RPC only when it is Ethereum mainnet and not a dev chain."""
+    try:
+        version = client_version(url)
+        chain_hex = eth_rpc(url, "eth_chainId", timeout=2)
+        chain_id = hex_int(chain_hex)
+    except Exception as exc:
+        return False, "no RPC at %s (%s)" % (url, exc)
+    if is_dev_client(version):
+        return False, "%s is a local dev chain (%s)" % (url, version)
+    if chain_id != 1:
+        return False, "%s chainId %s is not Ethereum mainnet" % (url, chain_id)
+    return True, version or "local RPC"
 
 
 def maybe_start_helios(cfg):
-    """Start Helios on localhost if the binary exists and nothing is already serving."""
+    """Start Helios on the dedicated localhost port if the binary exists."""
     global _HELIOS_PROC, _HELIOS_TRIED
     cfg = cfg or {}
     if not cfg.get("start_helios", True):
         return
-    url = cfg.get("helios_rpc") or "http://127.0.0.1:8545"
-    alive, _ = helios_alive(url)
-    if alive:
+    url = dedicated_helios_url(cfg)
+    trusted, _ = trusted_mainnet_rpc(url)
+    if trusted:
         return
     binary = find_helios(cfg)
     if not binary:
@@ -101,6 +142,7 @@ def maybe_start_helios(cfg):
         return
     _HELIOS_TRIED = now
     public = cfg.get("public_rpc") or "https://ethereum-rpc.publicnode.com"
+    port = str(helios_port(cfg))
     log_path = Path.home() / ".config" / "nodewatch" / "helios.log"
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +155,7 @@ def maybe_start_helios(cfg):
                 binary, "ethereum",
                 "--execution-rpc", public,
                 "--rpc-bind-ip", "127.0.0.1",
-                "--rpc-port", "8545",
+                "--rpc-port", port,
             ],
             stdout=log,
             stderr=log,
@@ -121,6 +163,15 @@ def maybe_start_helios(cfg):
         )
     except OSError:
         _HELIOS_PROC = None
+        return
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        trusted, _ = trusted_mainnet_rpc(url)
+        if trusted:
+            return
+        if _HELIOS_PROC.poll() is not None:
+            return
+        time.sleep(0.4)
 
 
 def _read_chain(url):
@@ -136,6 +187,10 @@ def _read_chain(url):
         version = eth_rpc(url, "web3_clientVersion")
     except Exception:
         version = None
+    try:
+        chain_id = hex_int(eth_rpc(url, "eth_chainId"))
+    except Exception:
+        chain_id = None
     base_fee = latest.get("baseFeePerGas") if isinstance(latest, dict) else None
     return {
         "block": hex_int(block_hex),
@@ -147,12 +202,23 @@ def _read_chain(url):
         "sync_detail": syncing if isinstance(syncing, dict) else None,
         "block_time": hex_int(latest.get("timestamp")) if isinstance(latest, dict) else None,
         "client": version,
+        "chain_id": chain_id,
+        "rpc_url": url,
     }
+
+
+def _local_candidates(cfg):
+    urls = []
+    configured = helios_url(cfg)
+    dedicated = dedicated_helios_url(cfg)
+    for url in (configured, dedicated, "http://127.0.0.1:8545"):
+        if url and url not in urls:
+            urls.append(url)
+    return urls
 
 
 def collect_ethereum(cfg):
     cfg = cfg or {}
-    helios_url = cfg.get("helios_rpc") or "http://127.0.0.1:8545"
     public_url = cfg.get("public_rpc") or "https://ethereum-rpc.publicnode.com"
     beacon = cfg.get("beacon_api") or "https://ethereum-beacon-api.publicnode.com"
 
@@ -164,14 +230,21 @@ def collect_ethereum(cfg):
     source = None
     chain = None
     errors = []
-    alive, version = helios_alive(helios_url)
-    if alive:
+    skipped = []
+    for url in _local_candidates(cfg):
+        trusted, reason = trusted_mainnet_rpc(url)
+        if not trusted:
+            if reason and "no RPC" not in reason:
+                skipped.append(reason)
+            continue
         try:
-            chain = _read_chain(helios_url)
+            chain = _read_chain(url)
+            version = chain.get("client") or reason
             source = "helios" if version and "helios" in str(version).lower() else "local RPC"
             chain["client"] = version or chain.get("client")
+            break
         except Exception as exc:
-            errors.append("helios: %s" % exc)
+            errors.append("%s: %s" % (url, exc))
 
     if chain is None:
         try:
@@ -191,6 +264,8 @@ def collect_ethereum(cfg):
 
     metrics = dict(chain)
     metrics["source"] = source
+    if skipped:
+        metrics["skipped_local"] = skipped
     if consensus:
         metrics["consensus_syncing"] = consensus.get("is_syncing")
         metrics["consensus_slot"] = int(consensus["head_slot"]) if consensus.get("head_slot") else None
@@ -201,11 +276,15 @@ def collect_ethereum(cfg):
         metrics["consensus_slot"] = None
 
     if source == "helios":
-        detail = "Helios light client"
+        detail = "Helios light client on %s" % (chain.get("rpc_url") or dedicated_helios_url(cfg))
     elif source == "local RPC":
-        detail = "local Ethereum RPC"
+        detail = "local Ethereum mainnet RPC"
     else:
-        detail = "read-only public RPC (Helios not running)"
+        detail = "PublicNode read-only RPC"
+        if skipped:
+            detail += " (ignored %s)" % skipped[0]
+        elif not find_helios(cfg):
+            detail += " (Helios not running)"
     if metrics.get("syncing"):
         detail += ", execution syncing"
     elif metrics.get("consensus_syncing"):

@@ -14,7 +14,8 @@ DEFAULTS = {
         "rpc_url": "http://127.0.0.1:8332",
     },
     "ethereum": {
-        "helios_rpc": "http://127.0.0.1:8545",
+        "helios_rpc": "http://127.0.0.1:8546",
+        "helios_port": 8546,
         "public_rpc": "https://ethereum-rpc.publicnode.com",
         "beacon_api": "https://ethereum-beacon-api.publicnode.com",
         "start_helios": True,
@@ -77,3 +78,34 @@ def write_default_config(path=None):
     if not p.exists():
         p.write_text(json.dumps(DEFAULTS, indent=2) + "\n")
     return p
+
+
+OLD_HELIOS_RPC = "http://127.0.0.1:8545"
+
+
+def migrate_config(path=None):
+    """Move the old NodeWatch Helios default off 8545 so Anvil/Hardhat are not mistaken for mainnet."""
+    p = Path(path) if path else config_path()
+    try:
+        data = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    eth = data.setdefault("ethereum", {})
+    if not isinstance(eth, dict):
+        return False
+    changed = False
+    rpc = (eth.get("helios_rpc") or "").rstrip("/")
+    if rpc == OLD_HELIOS_RPC:
+        eth["helios_rpc"] = DEFAULTS["ethereum"]["helios_rpc"]
+        changed = True
+    if "helios_port" not in eth:
+        eth["helios_port"] = DEFAULTS["ethereum"]["helios_port"]
+        changed = True
+    elif rpc == OLD_HELIOS_RPC:
+        eth["helios_port"] = DEFAULTS["ethereum"]["helios_port"]
+        changed = True
+    if changed:
+        p.write_text(json.dumps(data, indent=2) + "\n")
+    return changed

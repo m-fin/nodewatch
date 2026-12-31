@@ -56,17 +56,18 @@ exec python3 "$SHARE/nodewatch" "\$@"
 EOF
 chmod 755 "$BINDIR/nodewatch"
 
-if [ ! -f "$CONFIG_DIR/config.json" ]; then
-  python3 - <<PY
+python3 - <<PY
 from pathlib import Path
-import json, os, sys
+import json, sys
 sys.path.insert(0, "$SHARE")
-from nw.config import DEFAULTS
+from nw.config import DEFAULTS, migrate_config
 path = Path("$CONFIG_DIR/config.json")
-path.write_text(json.dumps(DEFAULTS, indent=2) + "\n")
-print("Wrote", path)
+if not path.exists():
+    path.write_text(json.dumps(DEFAULTS, indent=2) + "\n")
+    print("Wrote", path)
+elif migrate_config(path):
+    print("Updated", path, "(Helios RPC moved to port 8546)")
 PY
-fi
 
 OS=$(uname -s)
 if [ "$OS" = "Darwin" ]; then
@@ -135,7 +136,8 @@ echo
 echo "Optional: install Helios for a verified Ethereum light client:"
 echo "  curl -fsSL https://raw.githubusercontent.com/a16z/helios/master/heliosup/install | bash"
 echo "  heliosup"
-echo "NodeWatch will start Helios automatically if ~/.helios/bin/helios exists."
+echo "NodeWatch will start Helios on 127.0.0.1:8546 if ~/.helios/bin/helios exists."
+echo "A local RPC is trusted only when chainId is 1 (Anvil/Hardhat on 8545 are ignored)."
 echo
 echo "Hotspot panel needs USB debugging on the Pixel and: adb devices"
 echo "Starlink dish stats appear only when 192.168.100.1:9200 is reachable."
